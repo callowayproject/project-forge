@@ -1,31 +1,43 @@
 name: Bump the version on merge
 on:
-  pull_request:
-    types: [closed]
+  # Not `pull_request: closed`: when that pull request comes from a fork, the workflow gets no secrets.
+  push:
     branches: [master]
 
 jobs:
   bump-version:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.merged == true
+    # The release App's own push of the new version starts this workflow too.
+    if: github.event.sender.type != 'Bot'
     permissions:
-      contents: write
+      contents: read
     outputs:
       build_package: ${{ steps.bump-version.outputs.build_package }}
       tag_name: ${{ steps.bump-version.outputs.tag_name }}
     steps:
-      - name: Checkout the repository
-        uses: actions/checkout@v6
+      - name: Get the release App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
         with:
+          # Deprecated in favour of client-id, which actionlint 1.7.12 rejects. Both accept an App ID.
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+        with:
+          # The pushes below use this token, which may bypass the required check.
+          token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -44,7 +56,7 @@ jobs:
         id: bump-version
         shell: bash
         run: |
-          PR_NUMBER=$(gh pr view --json number -q .number || echo "")
+          PR_NUMBER=""  # Only versions of development builds use it.
           REVISION=$(git describe --tags --long | awk -F- '{print $2}')
           RELEASE_KIND=${{ steps.changelog.outputs.release_hint }}
           export PR_NUMBER REVISION RELEASE_KIND
@@ -61,14 +73,17 @@ jobs:
               ;;
           esac
 
-  call-build-python:
+  start-build:
     needs: bump-version
     if: ${{ needs.bump-version.outputs.build_package == 'true' }}
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
-      attestations: write
-      id-token: write
-      packages: write
-    uses: ./.github/workflows/build-python.yaml
-    with:
-      ref: ${{ needs.bump-version.outputs.tag_name }}
+      actions: write
+    steps:
+      # A run of its own, not `uses:`. PyPI rejects attestations made in a called workflow.
+      - name: Start the build of the new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.bump-version.outputs.tag_name }}
+        run: gh workflow run build-python.yaml --ref "$TAG" -f ref="$TAG"
