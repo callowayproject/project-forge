@@ -25,26 +25,13 @@ jobs:
       - name: Package
         uses: hynek/build-and-inspect-python-package@v3.0.2
 
-  call-release-github:
+  release-github:
     needs: build-package
     permissions:
       contents: write
-      packages: write
-      id-token: write
-    uses: ./.github/workflows/release-github.yaml
+    uses: callowayproject/.github/.github/workflows/release-github.yaml@main
     with:
       ref: ${{ inputs.ref }}
-
-#  call-release-container:
-#    needs: build-package
-#    permissions:
-#      contents: write
-#      packages: write
-#      id-token: write
-#    uses: ./.github/workflows/release-container.yaml
-#    with:
-#      ref: ${{ inputs.ref }}
-
 
   release-pypi:
     needs: build-package
